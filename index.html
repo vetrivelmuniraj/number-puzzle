@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>8-Puzzle — Number Puzzle Game</title>
+  <style>
+    :root{
+      --bg:#f5f7fb; --card:#ffffff; --accent:#2b7cff; --tile:#e6eefc;
+      --tile-text:#003366;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0; font-family:Inter, Roboto, Arial, sans-serif;
+      background:var(--bg); color:#111;
+      display:flex; align-items:center; justify-content:center;
+      min-height:100vh; padding:20px;
+    }
+    .wrap{
+      width:100%; max-width:420px; background:var(--card); border-radius:12px;
+      padding:18px; box-shadow:0 8px 30px rgba(20,30,60,0.08);
+    }
+    h1{margin:0 0 12px; font-size:20px; text-align:center}
+    .meta{display:flex; gap:8px; justify-content:center; margin-bottom:12px; flex-wrap:wrap}
+    .meta div{background:#f1f5ff;padding:8px 12px;border-radius:999px;font-weight:600}
+    .board{
+      width:100%; aspect-ratio:1/1; display:grid; grid-template-columns:repeat(3,1fr);
+      gap:8px; margin-bottom:12px;
+    }
+    .tile{
+      display:flex; align-items:center; justify-content:center;
+      font-size:28px; font-weight:700; border-radius:8px; user-select:none;
+      background:var(--tile); color:var(--tile-text);
+      height:100%;
+      box-shadow: 0 4px 8px rgba(15,30,60,0.06);
+      transition: transform .12s ease, background .12s;
+      cursor:pointer;
+    }
+    .tile.blank{background:transparent; box-shadow:none; cursor:default;}
+    .controls{display:flex; gap:8px; justify-content:center; flex-wrap:wrap}
+    button{
+      padding:10px 12px; border-radius:8px; border:0; background:var(--accent); color:#fff;
+      font-weight:700; cursor:pointer;
+      box-shadow: 0 6px 14px rgba(43,124,255,0.16);
+    }
+    button.alt{background:#6c757d; box-shadow:none}
+    footer{font-size:12px; text-align:center; margin-top:10px; color:#555}
+    .small{font-size:14px}
+    /* Victory overlay */
+    .overlay{
+      position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+      background:rgba(0,0,0,0.4); z-index:40; visibility:hidden; opacity:0; transition:opacity .16s;
+    }
+    .overlay.show{visibility:visible; opacity:1}
+    .modal{
+      background:var(--card); padding:20px; border-radius:12px; text-align:center; max-width:320px;
+      box-shadow:0 12px 40px rgba(10,20,40,0.3);
+    }
+    .modal h2{margin:0 0 8px}
+    .modal p{margin:6px 0}
+    @media (max-width:420px){
+      .tile{font-size:22px}
+      .meta div{padding:6px 8px}
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap" role="application" aria-label="Number Puzzle Game">
+    <h1>Number Puzzle — 3×3</h1>
+
+    <div class="meta" aria-hidden="true">
+      <div class="small">Moves: <span id="moves">0</span></div>
+      <div class="small">Time: <span id="timer">00:00</span></div>
+      <div class="small">Best: <span id="best">—</span></div>
+    </div>
+
+    <div class="board" id="board" aria-live="polite"></div>
+
+    <div class="controls" style="margin-top:8px;">
+      <button id="shuffleBtn">Shuffle</button>
+      <button id="solveBtn" class="alt">Reset</button>
+      <button id="hintBtn" class="alt">Show Goal</button>
+    </div>
+
+    <footer>
+      Click a tile next to the blank to move it. Solve by arranging 1→8 left-to-right, top-to-bottom.
+    </footer>
+  </div>
+
+  <!-- Victory overlay -->
+  <div id="overlay" class="overlay" role="dialog" aria-modal="true" aria-hidden="true">
+    <div class="modal" role="document">
+      <h2>🎉 You solved it!</h2>
+      <p>Moves: <strong id="finalMoves"></strong></p>
+      <p>Time: <strong id="finalTime"></strong></p>
+      <div style="margin-top:10px;">
+        <button id="playAgain">Play Again</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // 8-puzzle single-file implementation
+    (function(){
+      const boardEl = document.getElementById('board');
+      const movesEl = document.getElementById('moves');
+      const timerEl = document.getElementById('timer');
+      const bestEl = document.getElementById('best');
+      const shuffleBtn = document.getElementById('shuffleBtn');
+      const solveBtn = document.getElementById('solveBtn');
+      const hintBtn = document.getElementById('hintBtn');
+      const overlay = document.getElementById('overlay');
+      const finalMoves = document.getElementById('finalMoves');
+      const finalTime = document.getElementById('finalTime');
+      const playAgain = document.getElementById('playAgain');
+
+      // goal state and current state (array of 9 items: numbers 1..8 and 0 for blank)
+      const GOAL = [1,2,3,4,5,6,7,8,0];
+      let state = GOAL.slice();
+      let moves = 0;
+      let timer = null;
+      let seconds = 0;
+      let started = false;
+
+      // Local storage key for best
+      const BEST_KEY = 'eight_puzzle_best';
+
+      function readBest(){ return Number(localStorage.getItem(BEST_KEY) || 0) || null; }
+      function saveBest(moves){ const current = readBest(); if(current===null || moves < current){ localStorage.setItem(BEST_KEY, String(moves)); } }
+
+      function formatTime(s){
+        const mm = Math.floor(s/60).toString().padStart(2,'0');
+        const ss = (s%60).toString().padStart(2,'0');
+        return mm+':'+ss;
+      }
+
+      function startTimer(){
+        if(timer) return;
+        timer = setInterval(()=>{ seconds++; timerEl.textContent = formatTime(seconds); }, 1000);
+      }
+      function stopTimer(){
+        clearInterval(timer); timer = null;
+      }
+      function resetTimer(){ stopTimer(); seconds = 0; timerEl.textContent='00:00'; started=false; }
+
+      function setState(arr){
+        state = arr.slice();
+        render();
+      }
+
+      function render(){
+        boardEl.innerHTML = '';
+        state.forEach((val, idx) => {
+          const tile = document.createElement('div');
+          tile.className = 'tile' + (val===0 ? ' blank' : '');
+          tile.setAttribute('data-index', idx);
+          tile.setAttribute('role','button');
+          tile.setAttribute('aria-label', val===0 ? 'blank' : 'tile '+val);
+          if(val !== 0) tile.textContent = val;
+          boardEl.appendChild(tile);
+          if(val !== 0){
+            tile.addEventListener('click', ()=> tryMove(idx) );
+          }
+        });
+        movesEl.textContent = String(moves);
+        const best = readBest(); bestEl.textContent = best ? best + ' moves' : '—';
+      }
+
+      // Given index, returns indices of neighbors (up/down/left/right)
+      function neighbors(i){
+        const row = Math.floor(i/3), col = i%3;
+        const res = [];
+        if(row>0) res.push(i-3);
+        if(row<2) res.push(i+3);
+        if(col>0) res.push(i-1);
+        if(col<2) res.push(i+1);
+        return res;
+      }
+
+      // Try to move tile at index 'i' if adjacent to blank
+      function tryMove(i){
+        if(!started){ startTimer(); started=true; }
+        const blankIndex = state.indexOf(0);
+        if(neighbors(i).includes(blankIndex)){
+          // swap
+          [state[i], state[blankIndex]] = [state[blankIndex], state[i]];
+          moves++;
+          render();
+          checkSolved();
+        } else {
+          // not movable - small feedback
+          const el = boardEl.querySelector(`[data-index="${i}"]`);
+          if(el){ el.style.transform='scale(0.98)'; setTimeout(()=> el.style.transform='', 120); }
+        }
+      }
+
+      function isSolved(arr){
+        for(let i=0;i<9;i++){ if(arr[i] !== GOAL[i]) return false; }
+        return true;
+      }
+
+      function checkSolved(){
+        if(isSolved(state)){
+          stopTimer();
+          const best = readBest();
+          if(best===null || moves < best){ saveBest(moves); }
+          finalMoves.textContent = moves;
+          finalTime.textContent = formatTime(seconds);
+          overlay.classList.add('show');
+          overlay.setAttribute('aria-hidden','false');
+        }
+      }
+
+      // Shuffle: create random permutation that's solvable and not already solved
+      function shuffleState(){
+        let arr;
+        do{
+          arr = randomPermutation();
+        } while(!isSolvable(arr) || isSolved(arr));
+        return arr;
+      }
+
+      function randomPermutation(){
+        const a = [1,2,3,4,5,6,7,8,0];
+        for(let i=a.length-1;i>0;i--){
+          const j = Math.floor(Math.random()*(i+1));
+          [a[i],a[j]]=[a[j],a[i]];
+        }
+        return a;
+      }
+
+      // For odd grid width (3), solvable when inversion count is even
+      function inversionCount(arr){
+        const vals = arr.filter(x=>x!==0);
+        let inv = 0;
+        for(let i=0;i<vals.length;i++){
+          for(let j=i+1;j<vals.length;j++){
+            if(vals[i] > vals[j]) inv++;
+          }
+        }
+        return inv;
+      }
+      function isSolvable(arr){
+        return (inversionCount(arr) % 2) === 0;
+      }
+
+      // Controls
+      shuffleBtn.addEventListener('click', ()=>{
+        setState(shuffleState());
+        moves = 0; movesEl.textContent = moves;
+        resetTimer(); startTimer(); started=true;
+        overlay.classList.remove('show'); overlay.setAttribute('aria-hidden','true');
+      });
+
+      solveBtn.addEventListener('click', ()=>{
+        // reset to goal
+        setState(GOAL);
+        moves = 0;
+        movesEl.textContent = moves;
+        resetTimer();
+        overlay.classList.remove('show'); overlay.setAttribute('aria-hidden','true');
+      });
+
+      hintBtn.addEventListener('click', ()=>{
+        // quick highlight goal by briefly showing numbers over blank as ghost
+        const old = state.slice();
+        setState(GOAL);
+        setTimeout(()=> setState(old), 900);
+      });
+
+      playAgain.addEventListener('click', ()=>{
+        overlay.classList.remove('show'); overlay.setAttribute('aria-hidden','true');
+        setState(shuffleState()); moves=0; movesEl.textContent=0; resetTimer(); startTimer(); started=true;
+      });
+
+      // Keyboard support: arrow keys move blank by swapping with neighbor tile in direction
+      document.addEventListener('keydown', (e)=>{
+        const k = e.key;
+        const blank = state.indexOf(0);
+        let target = null;
+        if(k === 'ArrowUp') target = blank + 3; // move blank up -> tile below moves up
+        if(k === 'ArrowDown') target = blank - 3;
+        if(k === 'ArrowLeft') target = blank + 1;
+        if(k === 'ArrowRight') target = blank - 1;
+        if(target !== null && target>=0 && target<9 && neighbors(target).includes(blank)){
+          tryMove(target);
+        }
+      });
+
+      // Initialize
+      function init(){
+        const storedBest = readBest();
+        if(storedBest) bestEl.textContent = storedBest + ' moves';
+        setState(GOAL);
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
